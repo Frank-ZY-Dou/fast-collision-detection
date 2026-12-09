@@ -701,20 +701,27 @@ kernel void st_prop_ee(
                     evalEdgeCand(extE, u0, u1, p0, d1, aLenSq, invA, loP, hiP, adjU0, adjU1, revE.w, edgeGeo, edgePerm, top);
                 }
 
-                uint seedA = top.id0;
-                uint rot = u.edgeProbePhase % 3u;
-                uint seedB = (rot == 0u) ? top.id1 : ((rot == 1u) ? top.id2 : top.id3);
-                if (seedB == INVALID_ID) seedB = seedA;
-                uint slotBase = 2u * u.edgeProbePhase;
-                if (seedA != INVALID_ID) {
+                // Wing frontier (see st_knn.cu): expand the four wings (edgeAdj8 slots 0..3) of the
+                // closest entry not yet expanded, once for each of the first three entries the list
+                // holds here (K-1 expansions, paper Sec. 3).
+                uint expansions = (top.id0 != INVALID_ID ? 1u : 0u) + (top.id1 != INVALID_ID ? 1u : 0u)
+                                + (top.id2 != INVALID_ID ? 1u : 0u);
+                uint exp0 = INVALID_ID, exp1 = INVALID_ID;
+                for (uint j = 0u; j < expansions; j++) {
+                    uint seed = INVALID_ID;
+                    if (top.id0 != INVALID_ID && top.id0 != exp0 && top.id0 != exp1) seed = top.id0;
+                    else if (top.id1 != INVALID_ID && top.id1 != exp0 && top.id1 != exp1) seed = top.id1;
+                    else if (top.id2 != INVALID_ID && top.id2 != exp0 && top.id2 != exp1) seed = top.id2;
+                    else if (top.id3 != INVALID_ID && top.id3 != exp0 && top.id3 != exp1) seed = top.id3;
+                    if (seed == INVALID_ID) break;
+                    if (j == 0u) exp0 = seed;
+                    else if (j == 1u) exp1 = seed;
                     for (uint k = 0u; k < 4u; k++) {
-                        uint seed = (k < 2u) ? seedA : seedB;
-                        uint slot = (k + slotBase) & 7u;
-                        uint ne = loadAdj8Elem(edgeAdj8, seed, slot);
+                        uint ne = loadAdj8Elem(edgeAdj8, seed, k);
                         if (ne == INVALID_ID) continue;
                         uint extNe = kRemap ? edgePerm[ne] : ne;
                         if (extNe < extE) {
-                            atomic_store_explicit(&eeRevOut[ne * 4u + ((eeRevSlot + k) & 3u)], e, memory_order_relaxed);
+                            atomic_store_explicit(&eeRevOut[ne * 4u + ((eeRevSlot + j + k) & 3u)], e, memory_order_relaxed);
                         } else {
                             evalEdgeCand(extE, u0, u1, p0, d1, aLenSq, invA, loP, hiP, adjU0, adjU1, ne, edgeGeo, edgePerm, top);
                         }
@@ -943,20 +950,26 @@ kernel void st_prop_ee_long(
         mergeWarpTop4(top);
     }
 
-    uint seedA = top.id0;
-    if (seedA != INVALID_ID) {
-        uint rot = u.edgeProbePhase % 3u;
-        uint seedB = (rot == 0u) ? top.id1 : ((rot == 1u) ? top.id2 : top.id3);
-        if (seedB == INVALID_ID) seedB = seedA;
-        uint slotBase = 2u * u.edgeProbePhase;
+    // Wing frontier (see st_prop_ee), one wing per lane 0..3. The list is the same in every lane,
+    // so the SIMD group runs the expansions in step.
+    uint expansions = (top.id0 != INVALID_ID ? 1u : 0u) + (top.id1 != INVALID_ID ? 1u : 0u)
+                    + (top.id2 != INVALID_ID ? 1u : 0u);
+    uint exp0 = INVALID_ID, exp1 = INVALID_ID;
+    for (uint j = 0u; j < expansions; j++) {
+        uint seed = INVALID_ID;
+        if (top.id0 != INVALID_ID && top.id0 != exp0 && top.id0 != exp1) seed = top.id0;
+        else if (top.id1 != INVALID_ID && top.id1 != exp0 && top.id1 != exp1) seed = top.id1;
+        else if (top.id2 != INVALID_ID && top.id2 != exp0 && top.id2 != exp1) seed = top.id2;
+        else if (top.id3 != INVALID_ID && top.id3 != exp0 && top.id3 != exp1) seed = top.id3;
+        if (seed == INVALID_ID) break;
+        if (j == 0u) exp0 = seed;
+        else if (j == 1u) exp1 = seed;
         if (lane < 4u) {
-            uint seed = (lane < 2u) ? seedA : seedB;
-            uint slot = (lane + slotBase) & 7u;
-            uint ne = loadAdj8Elem(edgeAdj8, seed, slot);
+            uint ne = loadAdj8Elem(edgeAdj8, seed, lane);
             if (ne != INVALID_ID) {
                 uint extNe = kRemap ? edgePerm[ne] : ne;
                 if (extNe < extE) {
-                    atomic_store_explicit(&eeRevOut[ne * 4u + ((eeRevSlot + lane) & 3u)], e, memory_order_relaxed);
+                    atomic_store_explicit(&eeRevOut[ne * 4u + ((eeRevSlot + j + lane) & 3u)], e, memory_order_relaxed);
                 } else {
                     evalEdgeCand(extE, u0, u1, p0, d1, aLenSq, invA, loP, hiP, adjU0, adjU1, ne, edgeGeo, edgePerm, top);
                 }
