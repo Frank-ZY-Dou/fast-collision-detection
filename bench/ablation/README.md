@@ -40,7 +40,7 @@ Committed Apple M3 outputs (`tables.md`, `operator_ablation.csv`, `stage_breakdo
 `st-knn (fast, s=6)`.
 
 ```bash
-bash bench/ablation/run_ablation_cuda.sh              # the paper's 16 variants, 5 interleaved rounds (~27 min on an RTX 5080)
+bash bench/ablation/run_ablation_cuda.sh              # the paper's 16 variants, 5 interleaved rounds (~30 min on an RTX 5080)
 bash bench/ablation/run_ablation_cuda.sh --rounds 3 --variants full,jfa,wing0 --out .build/st-ablation
 ```
 
