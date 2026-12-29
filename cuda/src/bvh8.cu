@@ -836,7 +836,7 @@ __global__ void bvh8_query_both_kernel(
         const uint32_t firstCandidate = ev.w;
         const float3 d1 = f3_sub(p1, p0);
         const float aLen2 = f3_dot(d1, d1);
-        const float invA = 1.0f / fmaxf(aLen2, 1.0e-12f);
+        const float invA = fcd_edge_inv_len_sq(aLen2);
 
         const float3 loE = f3_min(p0, p1);
         const float3 hiE = f3_max(p0, p1);

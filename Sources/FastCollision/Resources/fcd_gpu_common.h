@@ -365,6 +365,12 @@ FCD_GPU_FN float fcd_tri_dist_sq_bounded(FcdF3 a, FcdF3 b, FcdF3 c, FcdF3 p, flo
     return (nn > 0.0f) ? (dPlane * dPlane / nn) : fcd_tri_dist_sq(a, b, c, p);
 }
 
+// Match ST-kNN: only zero or subnormal squared lengths lack a safe
+// reciprocal. A world-space epsilon can turn a short segment into a point.
+FCD_GPU_FN float fcd_edge_inv_len_sq(float lenSq) {
+    return lenSq >= 0x1p-126f ? 1.0f / lenSq : 0.0f;
+}
+
 /* Cross-product, scale-relative edge-edge distance squared (PR #10/#15 + PR #40 world precision):
  * avoids catastrophic cancellation in `a*e - b*b` for nearly parallel edges and evaluates the
  * closest-point difference relative to `r = p1 - p2` so large world offsets stay accurate. */
@@ -491,7 +497,7 @@ FCD_GPU_FN float fcd_edge_dist_sq_branchless(
 ) {
     const FcdF3 r = p1 - p2;
     const float e = fcd_dot(d2, d2);
-    const float invE = (e > 1.0e-12f) ? (1.0f / e) : 0.0f;
+    const float invE = fcd_edge_inv_len_sq(e);
     const float f = fcd_dot(d2, r);
     const float c = fcd_dot(d1, r);
     const float b = fcd_dot(d1, d2);

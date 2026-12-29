@@ -908,7 +908,7 @@ inline void bvh8QueryBoth(
         uint firstCandidate = ev.w;
         float3 d1 = p1 - p0;
         float aLen2 = dot(d1, d1);
-        float invA = 1.0f / max(aLen2, 1.0e-12f);
+        float invA = fcd_edge_inv_len_sq(aLen2);
         float3 loE = min(p0, p1);
         float3 hiE = max(p0, p1);
         float3 loL = localEdges ? (loE - origin) : loE;

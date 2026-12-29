@@ -131,8 +131,8 @@ inline float gridSegmentDistSq(float3 p1, float3 q1, float3 p2, float3 q2) {
     float3 d2 = q2 - p2;
     float a = dot(d1, d1);
     float e = dot(d2, d2);
-    return fcd_edge_dist_sq_st(p1, d1, a, (a > 1e-12f) ? 1.0f / a : 0.0f,
-                               p2, d2, e, (e > 1e-12f) ? 1.0f / e : 0.0f);
+    return fcd_edge_dist_sq_st(p1, d1, a, fcd_edge_inv_len_sq(a),
+                               p2, d2, e, fcd_edge_inv_len_sq(e));
 }
 
 inline bool gridIsInAdj8(uint vid, uint4 adj0, uint4 adj1) {

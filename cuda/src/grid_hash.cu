@@ -106,8 +106,8 @@ static __device__ __forceinline__ float gridSegmentDistSq(
     const float3 d2 = f3_sub(q2, p2);
     const float a = f3_dot(d1, d1);
     const float e = f3_dot(d2, d2);
-    return fcd_edge_dist_sq_st(p1, d1, a, (a > 1e-12f) ? 1.0f / a : 0.0f,
-                               p2, d2, e, (e > 1e-12f) ? 1.0f / e : 0.0f);
+    return fcd_edge_dist_sq_st(p1, d1, a, fcd_edge_inv_len_sq(a),
+                               p2, d2, e, fcd_edge_inv_len_sq(e));
 }
 
 template <bool RingMore>

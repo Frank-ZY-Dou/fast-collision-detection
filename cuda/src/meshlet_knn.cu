@@ -1599,7 +1599,7 @@ __device__ __forceinline__ QueryEdge msLoadQueryEdge(
     const float3 d1 = f3_sub(p1, p0);
     const float aLenSq = f3_dot(d1, d1);
     return { re, origE, u0, u1, step, stableHints, spatial, p0, d1, f3_min(p0, p1), f3_max(p0, p1),
-             aLenSq, (aLenSq > 1.0e-12f) ? (1.0f / aLenSq) : 0.0f };
+             aLenSq, fcd_edge_inv_len_sq(aLenSq) };
 }
 
 __device__ __forceinline__ float msPointSegSq(float3 p, float3 a, float3 b) {

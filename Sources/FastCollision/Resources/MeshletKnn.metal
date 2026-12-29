@@ -1550,7 +1550,7 @@ struct QueryEdge {
 inline QueryEdge msLoadQueryEdge(uint re, uint origE, uint u0, uint u1, device const float4* pos4) {
     float3 p0 = pos4[u0].xyz, p1 = pos4[u1].xyz, d1 = p1 - p0;
     float aLenSq = dot(d1, d1);
-    return { re, origE, u0, u1, p0, d1, min(p0, p1), max(p0, p1), aLenSq, (aLenSq > 1.0e-12f) ? (1.0f / aLenSq) : 0.0f };
+    return { re, origE, u0, u1, p0, d1, min(p0, p1), max(p0, p1), aLenSq, fcd_edge_inv_len_sq(aLenSq) };
 }
 
 inline float msPointSegSq(float3 point, float3 start, float3 end) {

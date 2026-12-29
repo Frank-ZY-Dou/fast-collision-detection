@@ -468,6 +468,25 @@ static void testGpuMathPrimitives() {
     const FcdF3 q2b = fcd_f3(0.5f, 0.5f, 0.003f);
     EXPECT_NEAR(fcd_edge_dist_sq_bvh(q1a, q1d, 1.0f, 1.0f, q2a, q2b), 9.0e-6f, 1e-8f);
 
+    // Both edges have length 2h. The closest point on the horizontal
+    // edge is its midpoint even when the vertical edge starts above it.
+    EXPECT_TRUE(fcd_edge_inv_len_sq(0.0f) == 0.0f);
+    for (float h : {0x1p-22f, 0x1p-20f, 1.0f}) {
+        const FcdF3 start = fcd_f3(-h, 0.0f, 0.0f);
+        const FcdF3 dx = fcd_f3(2*h, 0.0f, 0.0f);
+        const FcdF3 dy = fcd_f3(0.0f, 2*h, 0.0f);
+        const float len2 = fcd_dot(dx, dx);
+        const float inv = fcd_edge_inv_len_sq(len2);
+        for (float y : {-h, 0.0f, h/4, h}) {
+            const FcdF3 other = fcd_f3(0.0f, y, 0.0f);
+            const float expected = y > 0.0f ? y*y : 0.0f;
+            const float mesh = fcd_edge_dist_sq_branchless(start, dx, len2, inv, other, dy);
+            const float bvh = fcd_edge_dist_sq_bvh(start, dx, len2, inv, other, other + dy);
+            EXPECT_TRUE(std::fabs(mesh - expected) <= 1.0e-6f * len2);
+            EXPECT_TRUE(std::fabs(bvh - expected) <= 1.0e-6f * len2);
+        }
+    }
+
     // Fast EE cycles through every (neighbor pair, secondary slot) combination.
     for (uint32_t slots : {4u, 8u}) {
         uint32_t seen[3] = {};
