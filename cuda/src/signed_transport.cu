@@ -1,4 +1,5 @@
 #include "signed_transport.cuh"
+#include "fcd_internal.cuh"
 #include "collision_mesh.hpp"
 #include "fcd_params.h"
 #include "fcd_signed_transport.h"
@@ -279,6 +280,7 @@ __global__ void k_signedDeposit(SignedCudaParams p, const float* __restrict__ xy
                                 const uint4* __restrict__ items, float4* __restrict__ geoRaw,
                                 SignedField* __restrict__ fine, uint32_t* __restrict__ counts,
                                 const uint32_t* __restrict__ motionFlags) {
+    waitForStream();
     if (p.motionSlot >= 0 && motionFlags[p.motionSlot] == 0u) return;
     const uint32_t g = blockIdx.x;
     const uint32_t lane = threadIdx.x;
@@ -318,6 +320,7 @@ __global__ void k_signedDeposit(SignedCudaParams p, const float* __restrict__ xy
 __global__ void k_signedCombine(SignedCudaParams p, const SignedField* __restrict__ input,
                                 SignedField* __restrict__ output, uint32_t level,
                                 const uint32_t* __restrict__ motionFlags) {
+    waitForStream();
     if (p.motionSlot >= 0 && motionFlags[p.motionSlot] == 0u) return;
     const uint32_t g = blockIdx.x;
     const uint32_t lane = threadIdx.x;
@@ -642,6 +645,7 @@ __global__ void k_signedQuery(SignedCudaParams p, const float* __restrict__ xyz,
                               uint32_t* __restrict__ vtF, uint32_t* __restrict__ ee0, uint32_t* __restrict__ ee1,
                               const SignedField* __restrict__ outer, const uint32_t* __restrict__ bodies,
                               uint32_t* __restrict__ retained) {
+    waitForStream();
     const uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (tid >= p.nv + p.ne) return;
     uint32_t prior[K];
@@ -675,6 +679,7 @@ __global__ void k_signedSeeds(SignedCudaParams p, const float* __restrict__ xyz,
                               float4* __restrict__ prevPos4, const uint32_t* __restrict__ inverse,
                               const SignedField* __restrict__ outer, const uint32_t* __restrict__ bodies,
                               const uint32_t* __restrict__ motionFlags) {
+    waitForStream();
     if (p.motionSlot >= 0 && motionFlags[p.motionSlot] == 0u) return;
     const uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (tid >= p.nv + p.ne) return;
@@ -721,6 +726,7 @@ __global__ void k_signedExact(SignedCudaParams p, const float* __restrict__ xyz,
                               uint32_t* __restrict__ stVtCand, uint32_t* __restrict__ stEeCand,
                               const uint32_t* __restrict__ inverse, const uint32_t* __restrict__ origToMat,
                               const uint32_t* __restrict__ stFacePerm, const uint32_t* __restrict__ stEdgePerm) {
+    waitForStream();
     const uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (tid >= p.nv + p.ne) return;
     const bool face = tid < p.nv;
@@ -885,23 +891,23 @@ cudaError_t SignedTransportCuda::reset(cudaStream_t stream) {
     do {                                                                                \
         if (topK == 8u) {                                                               \
             if (directRing) {                                                           \
-                if (bodyFilter == 1) FN<8u, true, 1><<<grid, block, 0, stream>>>(__VA_ARGS__);  \
-                else if (bodyFilter == 2) FN<8u, true, 2><<<grid, block, 0, stream>>>(__VA_ARGS__); \
-                else FN<8u, true, 0><<<grid, block, 0, stream>>>(__VA_ARGS__);          \
+                if (bodyFilter == 1) launchKernel(stream, grid, block, FN<8u, true, 1>, __VA_ARGS__);  \
+                else if (bodyFilter == 2) launchKernel(stream, grid, block, FN<8u, true, 2>, __VA_ARGS__); \
+                else launchKernel(stream, grid, block, FN<8u, true, 0>, __VA_ARGS__);          \
             } else {                                                                    \
-                if (bodyFilter == 1) FN<8u, false, 1><<<grid, block, 0, stream>>>(__VA_ARGS__); \
-                else if (bodyFilter == 2) FN<8u, false, 2><<<grid, block, 0, stream>>>(__VA_ARGS__); \
-                else FN<8u, false, 0><<<grid, block, 0, stream>>>(__VA_ARGS__);         \
+                if (bodyFilter == 1) launchKernel(stream, grid, block, FN<8u, false, 1>, __VA_ARGS__); \
+                else if (bodyFilter == 2) launchKernel(stream, grid, block, FN<8u, false, 2>, __VA_ARGS__); \
+                else launchKernel(stream, grid, block, FN<8u, false, 0>, __VA_ARGS__);         \
             }                                                                           \
         } else {                                                                        \
             if (directRing) {                                                           \
-                if (bodyFilter == 1) FN<4u, true, 1><<<grid, block, 0, stream>>>(__VA_ARGS__);  \
-                else if (bodyFilter == 2) FN<4u, true, 2><<<grid, block, 0, stream>>>(__VA_ARGS__); \
-                else FN<4u, true, 0><<<grid, block, 0, stream>>>(__VA_ARGS__);          \
+                if (bodyFilter == 1) launchKernel(stream, grid, block, FN<4u, true, 1>, __VA_ARGS__);  \
+                else if (bodyFilter == 2) launchKernel(stream, grid, block, FN<4u, true, 2>, __VA_ARGS__); \
+                else launchKernel(stream, grid, block, FN<4u, true, 0>, __VA_ARGS__);          \
             } else {                                                                    \
-                if (bodyFilter == 1) FN<4u, false, 1><<<grid, block, 0, stream>>>(__VA_ARGS__); \
-                else if (bodyFilter == 2) FN<4u, false, 2><<<grid, block, 0, stream>>>(__VA_ARGS__); \
-                else FN<4u, false, 0><<<grid, block, 0, stream>>>(__VA_ARGS__);         \
+                if (bodyFilter == 1) launchKernel(stream, grid, block, FN<4u, false, 1>, __VA_ARGS__); \
+                else if (bodyFilter == 2) launchKernel(stream, grid, block, FN<4u, false, 2>, __VA_ARGS__); \
+                else launchKernel(stream, grid, block, FN<4u, false, 0>, __VA_ARGS__);         \
             }                                                                           \
         }                                                                               \
     } while (0)
@@ -917,11 +923,11 @@ cudaError_t SignedTransportCuda::encodeStandalone(
     auto* fine = static_cast<SignedField*>(d_fine);
     auto* bands = static_cast<SignedField*>(d_bands);
     auto* outer = static_cast<SignedField*>(d_outer);
-    k_signedDeposit<<<std::max(1u, leafT + leafE), 32, 0, stream>>>(p, d_pos, d_items, d_geometry, fine, d_counts, nullptr);
+    launchKernel(stream, std::max(1u, leafT + leafE), 32, k_signedDeposit, p, d_pos, d_items, d_geometry, fine, d_counts, nullptr);
     if (bandsT + bandsE > 0u)
-        k_signedCombine<<<bandsT + bandsE, 32, 0, stream>>>(p, fine, bands, 0u, nullptr);
+        launchKernel(stream, bandsT + bandsE, 32, k_signedCombine, p, fine, bands, 0u, nullptr);
     if (outerT + outerE > 0u)
-        k_signedCombine<<<outerT + outerE, 32, 0, stream>>>(p, bands, outer, 1u, nullptr);
+        launchKernel(stream, outerT + outerE, 32, k_signedCombine, p, bands, outer, 1u, nullptr);
     const uint32_t total = nv + ne;
     if (total > 0u) {
         const uint32_t block = 128u;
@@ -942,11 +948,11 @@ cudaError_t SignedTransportCuda::encodeFastDiscovery(
     auto* fine = static_cast<SignedField*>(d_fine);
     auto* bands = static_cast<SignedField*>(d_bands);
     auto* outer = static_cast<SignedField*>(d_outer);
-    k_signedDeposit<<<std::max(1u, leafT + leafE), 32, 0, stream>>>(p, d_pos, d_items, d_geometry, fine, d_counts, d_motionFlags);
+    launchKernel(stream, std::max(1u, leafT + leafE), 32, k_signedDeposit, p, d_pos, d_items, d_geometry, fine, d_counts, d_motionFlags);
     if (bandsT + bandsE > 0u)
-        k_signedCombine<<<bandsT + bandsE, 32, 0, stream>>>(p, fine, bands, 0u, d_motionFlags);
+        launchKernel(stream, bandsT + bandsE, 32, k_signedCombine, p, fine, bands, 0u, d_motionFlags);
     if (outerT + outerE > 0u)
-        k_signedCombine<<<outerT + outerE, 32, 0, stream>>>(p, bands, outer, 1u, d_motionFlags);
+        launchKernel(stream, outerT + outerE, 32, k_signedCombine, p, bands, outer, 1u, d_motionFlags);
     const uint32_t total = nv + ne;
     if (total > 0u) {
         const uint32_t block = 128u;
@@ -971,11 +977,11 @@ cudaError_t SignedTransportCuda::encodeExactDiscovery(
     auto* fine = static_cast<SignedField*>(d_fine);
     auto* bands = static_cast<SignedField*>(d_bands);
     auto* outer = static_cast<SignedField*>(d_outer);
-    k_signedDeposit<<<std::max(1u, leafT + leafE), 32, 0, stream>>>(p, d_pos, d_items, d_geometry, fine, d_counts, nullptr);
+    launchKernel(stream, std::max(1u, leafT + leafE), 32, k_signedDeposit, p, d_pos, d_items, d_geometry, fine, d_counts, nullptr);
     if (bandsT + bandsE > 0u)
-        k_signedCombine<<<bandsT + bandsE, 32, 0, stream>>>(p, fine, bands, 0u, nullptr);
+        launchKernel(stream, bandsT + bandsE, 32, k_signedCombine, p, fine, bands, 0u, nullptr);
     if (outerT + outerE > 0u)
-        k_signedCombine<<<outerT + outerE, 32, 0, stream>>>(p, bands, outer, 1u, nullptr);
+        launchKernel(stream, outerT + outerE, 32, k_signedCombine, p, bands, outer, 1u, nullptr);
     const uint32_t total = nv + ne;
     if (total > 0u) {
         const uint32_t block = 128u;

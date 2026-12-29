@@ -161,6 +161,7 @@ __global__ void bvh8_refit_both_bottom_kernel(
     uint32_t* __restrict__ fastFlag,
     uint32_t* __restrict__ pairCounts
 ) {
+    waitForStream();
     const bool isSecondPass = (faceU.predictScale < 0.0f);
     if ((faceU.predictScale <= 0.0f) && fastFlag && (*fastFlag == 0u)) return;
     const uint32_t tgId = blockIdx.x;
@@ -331,6 +332,7 @@ __global__ void bvh8_refit_both_upper_kernel(
     BvhBounds* __restrict__ edgeScratchOut,
     const uint32_t* __restrict__ fastFlag
 ) {
+    waitForStream();
     if (fastFlag && (*fastFlag == 0u)) return;
     const uint32_t tgId = blockIdx.x;
     const uint32_t lid = threadIdx.x;
@@ -607,6 +609,7 @@ __global__ void bvh8_query_both_kernel(
     uint32_t* __restrict__ prevEe,
     uint2* __restrict__ sweptRanges
 ) {
+    waitForStream();
     const bool endpoint = (faceU.predictScale < 0.0f);
     if ((faceU.predictScale <= 0.0f) && fastFlag && (*fastFlag == 0u)) return;
     const bool midpoint = (faceU.predictScale > 0.0f) && fastFlag && (*fastFlag != 0u);
@@ -1102,6 +1105,7 @@ __global__ void bvh8_query_both_kernel(
 #undef FCD_BVH_GRID_CONSTANT
 
 __global__ void bvh8_clear_fast_flag_kernel(uint32_t* __restrict__ fastFlag) {
+    waitForStream();
     if (fastFlag) *fastFlag = 0u;
 }
 
@@ -1112,6 +1116,7 @@ __global__ void bvh8_check_pred_cfl_kernel(
     float threshSq,
     uint32_t* __restrict__ fastFlag
 ) {
+    waitForStream();
     const uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (tid >= vertexCount) return;
     const float3 p = readV3(pos, tid);
@@ -1167,7 +1172,7 @@ cudaError_t launchBvh8(
     const bool boxTest = (faceU.queryRadius < FCD_BVH8_BOX_TEST_RADIUS);
 
     #define LAUNCH_BVH8_Q_IMPL(K, BT, FU, EU, QP, FF, PVT, PEE, SR) \
-        (ringMore ? bvh8_query_both_kernel<K, BT, true> : bvh8_query_both_kernel<K, BT, false>)<<<totalBlocks, qTgSize, 0, stream>>>( \
+        launchKernel(stream, totalBlocks, qTgSize, ringMore ? bvh8_query_both_kernel<K, BT, true> : bvh8_query_both_kernel<K, BT, false>, \
             FU, EU, vtTgCount, QP, d_vertOrder, \
             d_faceVertsOrdered, d_edgeVertsOrdered, d_edgeChildMaxIDs, d_faceNodes, d_edgeNodes, \
             d_pairCounts, d_vtPairV, d_vtPairF, d_eePair0, d_eePair1, d_vertAdj8, FF, PVT, PEE, SR)
@@ -1182,11 +1187,11 @@ cudaError_t launchBvh8(
 
     if (oddPredCflStep) {
         const uint32_t cflBlocks = (faceU.vertexCount > 0u) ? ((faceU.vertexCount + 255u) / 256u) : 1u;
-        bvh8_check_pred_cfl_kernel<<<cflBlocks, 256, 0, stream>>>(
+        launchKernel(stream, cflBlocks, 256, bvh8_check_pred_cfl_kernel,
             d_pos, d_predPos4, faceU.vertexCount, FCD_BVH8_PRED_CFL_R2_SCALE * faceU.queryRadiusSq, d_fastFlag
         );
         // Device-gated refresh (CUDA Graph safe, 0 host readback): leaves d_pos4 / d_prevPos4 untouched.
-        bvh8_refit_both_bottom_kernel<true><<<fTg + eTg + vTg, 512, 0, stream>>>(
+        launchKernel(stream, fTg + eTg + vTg, 512, bvh8_refit_both_bottom_kernel<true>,
             faceU, edgeU, d_pos, d_prevPos4, d_faceVertsOrdered, d_edgeVertsOrdered,
             d_faceNodes, d_edgeNodes, d_faceScratchA, d_edgeScratchA,
             nullptr, d_predPos4, d_fastFlag, d_pairCounts
@@ -1196,7 +1201,7 @@ cudaError_t launchBvh8(
         Bvh8UpperParams up{};
         uint32_t totalUpperTgs = 0u;
         while (fcd_core_bvh8_upper_step(&faceU, &edgeU, startLvl, &up, &totalUpperTgs)) {
-            bvh8_refit_both_upper_kernel<<<totalUpperTgs, 512, 0, stream>>>(
+            launchKernel(stream, totalUpperTgs, 512, bvh8_refit_both_upper_kernel,
                 faceU, edgeU, up,
                 useAAsInput ? d_faceScratchA : d_faceScratchB,
                 useAAsInput ? d_edgeScratchA : d_edgeScratchB,
@@ -1220,7 +1225,7 @@ cudaError_t launchBvh8(
                 else                    { LAUNCH_BVH8_Q(16, faceU, edgeU, d_predPos4, d_fastFlag, d_prevVt, d_prevEe, nullptr); }
                 break;
         }
-        bvh8_clear_fast_flag_kernel<<<1, 1, 0, stream>>>(d_fastFlag);
+        launchKernel(stream, 1, 1, bvh8_clear_fast_flag_kernel, d_fastFlag);
         return cudaGetLastError();
     }
 
@@ -1229,20 +1234,20 @@ cudaError_t launchBvh8(
     uint32_t* bottomFastFlag = (swept && runCflPass) ? d_fastFlag : nullptr;
     if (useSweptRefit) {
         if (savePredOnExact) {
-            bvh8_refit_both_bottom_kernel<true, true><<<fTg + eTg + vTg, 512, 0, stream>>>(
+            launchKernel(stream, fTg + eTg + vTg, 512, bvh8_refit_both_bottom_kernel<true, true>,
                 faceU, edgeU, d_pos, d_prevPos4, d_faceVertsOrdered, d_edgeVertsOrdered,
                 d_faceNodes, d_edgeNodes, d_faceScratchA, d_edgeScratchA,
                 d_pos4, d_predPos4, bottomFastFlag, d_pairCounts
             );
         } else {
-            bvh8_refit_both_bottom_kernel<true, false><<<fTg + eTg + vTg, 512, 0, stream>>>(
+            launchKernel(stream, fTg + eTg + vTg, 512, bvh8_refit_both_bottom_kernel<true, false>,
                 faceU, edgeU, d_pos, d_prevPos4, d_faceVertsOrdered, d_edgeVertsOrdered,
                 d_faceNodes, d_edgeNodes, d_faceScratchA, d_edgeScratchA,
                 d_pos4, d_predPos4, bottomFastFlag, d_pairCounts
             );
         }
     } else {
-        bvh8_refit_both_bottom_kernel<false><<<fTg + eTg + vTg, 512, 0, stream>>>(
+        launchKernel(stream, fTg + eTg + vTg, 512, bvh8_refit_both_bottom_kernel<false>,
             faceU, edgeU, d_pos, d_prevPos4, d_faceVertsOrdered, d_edgeVertsOrdered,
             d_faceNodes, d_edgeNodes, d_faceScratchA, d_edgeScratchA,
             d_pos4, d_predPos4, nullptr, d_pairCounts
@@ -1254,7 +1259,7 @@ cudaError_t launchBvh8(
     Bvh8UpperParams up{};
     uint32_t totalUpperTgs = 0u;
     while (fcd_core_bvh8_upper_step(&faceU, &edgeU, startLvl, &up, &totalUpperTgs)) {
-        bvh8_refit_both_upper_kernel<<<totalUpperTgs, 512, 0, stream>>>(
+        launchKernel(stream, totalUpperTgs, 512, bvh8_refit_both_upper_kernel,
             faceU, edgeU, up,
             useAAsInput ? d_faceScratchA : d_faceScratchB,
             useAAsInput ? d_edgeScratchA : d_edgeScratchB,
@@ -1291,7 +1296,7 @@ cudaError_t launchBvh8(
         faceU2.predictScale = secondScale;
         edgeU2.predictScale = secondScale;
 
-        bvh8_refit_both_bottom_kernel<true><<<fTg + eTg + vTg, 512, 0, stream>>>(
+        launchKernel(stream, fTg + eTg + vTg, 512, bvh8_refit_both_bottom_kernel<true>,
             faceU2, edgeU2, d_pos, d_prevPos4, d_faceVertsOrdered, d_edgeVertsOrdered,
             d_faceNodes, d_edgeNodes, d_faceScratchA, d_edgeScratchA,
             d_pos4, d_predPos4, d_fastFlag, d_pairCounts
@@ -1300,7 +1305,7 @@ cudaError_t launchBvh8(
         startLvl = 3u;
         useAAsInput = true;
         while (fcd_core_bvh8_upper_step(&faceU2, &edgeU2, startLvl, &up, &totalUpperTgs)) {
-            bvh8_refit_both_upper_kernel<<<totalUpperTgs, 512, 0, stream>>>(
+            launchKernel(stream, totalUpperTgs, 512, bvh8_refit_both_upper_kernel,
                 faceU2, edgeU2, up,
                 useAAsInput ? d_faceScratchA : d_faceScratchB,
                 useAAsInput ? d_edgeScratchA : d_edgeScratchB,
@@ -1327,7 +1332,7 @@ cudaError_t launchBvh8(
                 break;
         }
 
-        bvh8_clear_fast_flag_kernel<<<1, 1, 0, stream>>>(d_fastFlag);
+        launchKernel(stream, 1, 1, bvh8_clear_fast_flag_kernel, d_fastFlag);
     }
     #undef LAUNCH_BVH8_Q
     #undef LAUNCH_BVH8_Q_IMPL

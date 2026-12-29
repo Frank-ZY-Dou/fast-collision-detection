@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <utility>
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
 
@@ -8,6 +9,33 @@
 #include "fcd_gpu_common.h"
 
 namespace fcd {
+
+// Successive kernels of a stream. After a plain launch, some GPUs start the next kernel only at a
+// polling interval (2.048 us on an RTX 5080). A launch that may resolve its stream dependency inside
+// the kernel starts right away. Every kernel started with launchKernel() therefore calls waitForStream()
+// first: it returns once the kernel before it has finished and all of its writes are visible.
+__device__ __forceinline__ void waitForStream() {
+#if __CUDA_ARCH__ >= 900
+    cudaGridDependencySynchronize();
+#endif
+}
+
+template <typename... Params, typename... Args>
+cudaError_t launchKernel(cudaStream_t stream, uint32_t blocks, uint32_t threads, void (*kernel)(Params...), Args&&... args) {
+    cudaFuncAttributes compiled{};
+    const cudaError_t err = cudaFuncGetAttributes(&compiled, kernel);
+    if (err != cudaSuccess) return err;
+    cudaLaunchAttribute early{};
+    early.id = cudaLaunchAttributeProgrammaticStreamSerialization;
+    early.val.programmaticStreamSerializationAllowed = 1;
+    cudaLaunchConfig_t config{};
+    config.gridDim = dim3(blocks);
+    config.blockDim = dim3(threads);
+    config.stream = stream;
+    config.attrs = &early;
+    config.numAttrs = compiled.ptxVersion >= 90 ? 1u : 0u;  // only code built for sm_90 and later contains the wait
+    return cudaLaunchKernelEx(&config, kernel, std::forward<Args>(args)...);
+}
 
 static constexpr uint32_t INVALID_ID = FCD_INVALID_ID;
 #ifndef FCD_ST_KNN_SLOTS
