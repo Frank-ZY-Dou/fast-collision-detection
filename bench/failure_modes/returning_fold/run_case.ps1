@@ -14,8 +14,10 @@ $bridge = Join-Path $build "WarpOracle.dll"
 $includes = @("include", "cuda/include", "core/include", "core/src",
               "Sources/FastCollision/Resources", "cuda/src")
 $inputs = @("core/src/collision_mesh.cpp", "core/src/fcd_core.cpp", "core/src/meshlet_build.cpp",
+            "core/src/signed_transport.cpp",
             "cuda/src/st_knn.cu", "cuda/src/bvh8.cu", "cuda/src/grid_hash.cu",
-            "cuda/src/meshlet_knn.cu", "cuda/src/fast_collision_engine.cu")
+            "cuda/src/meshlet_knn.cu", "cuda/src/signed_transport.cu",
+            "cuda/src/directed_vt.cu", "cuda/src/fast_collision_engine.cu")
 $inc = $includes | ForEach-Object { "-I$root/$_" }
 $src = $inputs | ForEach-Object { Join-Path $root $_ }
 Push-Location -LiteralPath $build

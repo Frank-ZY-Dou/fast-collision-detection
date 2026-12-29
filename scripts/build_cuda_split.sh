@@ -15,7 +15,7 @@ join_jobs() {
     pids=()
     return "$status"
 }
-for unit in st_knn meshlet_knn bvh8 grid_hash fast_collision_engine; do
+for unit in st_knn meshlet_knn bvh8 grid_hash signed_transport fast_collision_engine; do
     for k in 4 8; do
         obj="$out/${unit}$k.o"
         objects+=("$obj")
@@ -26,7 +26,9 @@ for unit in st_knn meshlet_knn bvh8 grid_hash fast_collision_engine; do
     done
 done
 join_jobs
-nvcc "${flags[@]}" -shared core/src/{collision_mesh,fcd_core,meshlet_build}.cpp \
+# A shared library may link with unresolved symbols and fail only when loaded, so reject them here.
+nvcc "${flags[@]}" -shared -Xlinker --no-undefined \
+    core/src/{collision_mesh,fcd_core,meshlet_build,signed_transport}.cpp \
     cuda/src/split.cu "${objects[@]}" -o "$out/libFastCollisionSplitCUDA.so"
 if [[ ${1:-} == --test ]]; then
     nvcc "${flags[@]}" cuda/tests/split_streams.cu -L"$out" -lFastCollisionSplitCUDA \

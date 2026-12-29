@@ -21,8 +21,8 @@ args=(-std=c++17 -O3 --use_fast_math --cudart shared -Xcompiler -fPIC,-fvisibili
 objects=()
 # The benchmark embeds the engine implementation to inspect its private state. Compile
 # st_knn.cu normally as well, for the direct and graph paths.
-for src in core/src/{collision_mesh,fcd_core,meshlet_build}.cpp \
-           cuda/src/{bvh8,grid_hash,meshlet_knn,directed_vt,st_knn}.cu; do
+for src in core/src/{collision_mesh,fcd_core,meshlet_build,signed_transport}.cpp \
+           cuda/src/{bvh8,grid_hash,meshlet_knn,signed_transport,directed_vt,st_knn}.cu; do
     obj="$b/$(basename "$src").o"
     nvcc "${args[@]}" "${arch[@]}" -c "$src" -o "$obj"
     objects+=("$obj")

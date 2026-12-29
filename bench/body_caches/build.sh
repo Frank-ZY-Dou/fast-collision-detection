@@ -20,7 +20,8 @@ build() {
     esac
     echo "Building $variant"
     nvcc "${flags[@]}" -DFCD_ST_KNN_SLOTS="$k" "${opts[@]}" -shared \
-        core/src/{collision_mesh,fcd_core,meshlet_build}.cpp cuda/src/{bvh8,grid_hash,fast_collision_engine}.cu \
+        core/src/{collision_mesh,fcd_core,meshlet_build,signed_transport}.cpp \
+        cuda/src/{bvh8,grid_hash,signed_transport,directed_vt,fast_collision_engine}.cu \
         cuda/src/{st_knn,meshlet_knn}.cu -o "$out/$variant.so"
 }
 if [[ $# == 0 ]]; then set -- global4 global8 self4 cross4; fi

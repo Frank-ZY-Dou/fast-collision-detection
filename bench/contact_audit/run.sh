@@ -28,8 +28,8 @@ case "${1:-}" in
         # Keep the observer separate from every timed build.
         nvcc "${common[@]}" --use_fast_math -arch="${FCD_CUDA_ARCH:-native}" --cudart shared \
             -Icuda/include -Icuda/src -ISources/FastCollision/Resources -shared -Xcompiler -fPIC \
-            core/src/{collision_mesh,fcd_core,meshlet_build}.cpp bench/contact_audit/trace.cu \
-            cuda/src/{bvh8,grid_hash,meshlet_knn,fast_collision_engine}.cu -o "$out/libTrace.so"
+            core/src/{collision_mesh,fcd_core,meshlet_build,signed_transport}.cpp bench/contact_audit/trace.cu \
+            cuda/src/{bvh8,grid_hash,meshlet_knn,signed_transport,directed_vt,fast_collision_engine}.cu -o "$out/libTrace.so"
         "${host[@]}" -DFCD_TRACE -L"$out" -lTrace -Wl,-rpath,"$PWD/$out" -o "$out/trace"
         ;;
     *) echo "Usage: bash bench/contact_audit/run.sh {metal|cuda|trace|capacity|test} [exact scene name]" >&2; exit 2 ;;
