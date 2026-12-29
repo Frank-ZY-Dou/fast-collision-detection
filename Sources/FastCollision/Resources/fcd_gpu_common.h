@@ -114,7 +114,6 @@ FCD_GPU_FN FcdF3 fcd_min3(FcdF3 a, FcdF3 b) { return min(a, b); }
 FCD_GPU_FN FcdF3 fcd_max3(FcdF3 a, FcdF3 b) { return max(a, b); }
 FCD_GPU_FN float fcd_dot(FcdF3 a, FcdF3 b) { return dot(a, b); }
 FCD_GPU_FN FcdF3 fcd_cross(FcdF3 a, FcdF3 b) { return cross(a, b); }
-FCD_GPU_FN bool  fcd_eq3(FcdF3 a, FcdF3 b) { return all(a == b); }
 FCD_GPU_FN float fcd_fma(float a, float b, float c) { return fma(a, b, c); }
 FCD_GPU_FN float fcd_clamp01(float x) { return saturate(x); }
 FCD_GPU_FN float fcd_select_f32(bool cond, float a, float b) { return select(b, a, cond); }
@@ -158,7 +157,6 @@ FCD_GPU_FN float fcd_dot(FcdF3 a, FcdF3 b) { return FCD_FMA(a.x, b.x, FCD_FMA(a.
 FCD_GPU_FN FcdF3 fcd_cross(FcdF3 a, FcdF3 b) {
     return FcdF3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
 }
-FCD_GPU_FN bool  fcd_eq3(FcdF3 a, FcdF3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 FCD_GPU_FN float fcd_fma(float a, float b, float c) { return FCD_FMA(a, b, c); }
 FCD_GPU_FN float fcd_clamp01(float x) { return FCD_FMIN(1.0f, FCD_FMAX(0.0f, x)); }
 FCD_GPU_FN float fcd_select_f32(bool cond, float a, float b) { return cond ? a : b; }
@@ -214,17 +212,31 @@ FCD_GPU_FN float fcd_box_dist_sq(FcdF3 loA, FcdF3 hiA, FcdF3 loB, FcdF3 hiB) {
     return fcd_dot(gap, gap);
 }
 
-/* Coincident corners reduce a face to one segment or a point (PR #23). */
-FCD_GPU_FN bool fcd_collapsed_tri_dist_sq(FcdF3 a, FcdF3 b, FcdF3 c, FcdF3 p, FCD_THREAD float& distSq) {
-    const bool abCollapsed = fcd_eq3(a, b);
-    if (!abCollapsed && !fcd_eq3(a, c) && !fcd_eq3(b, c)) return false;
-
-    const FcdF3 edge = (abCollapsed ? c : b) - a;
+FCD_GPU_FN float fcd_segment_dist_sq(FcdF3 a, FcdF3 b, FcdF3 p) {
+    const FcdF3 edge = b - a;
     const FcdF3 ap = p - a;
     const float lenSq = fcd_dot(edge, edge);
     const float t = (lenSq > 0.0f) ? fcd_clamp01(fcd_dot(ap, edge) / lenSq) : 0.0f;
     const FcdF3 diff = fcd_fma3(edge, -t, ap);
-    distSq = fcd_dot(diff, diff);
+    return fcd_dot(diff, diff);
+}
+
+/* Squared sine of the angle at corner a below which a face counts as its three edges. The cross product
+ * n = (b - a) x (c - a) of a thinner face is mostly rounding noise and no longer a normal, while its edges
+ * are at most half its height away from any point of the face. */
+#define FCD_THIN_FACE_SIN2 2.4e-7f
+
+/* Faces with all corners (nearly) on one line, including coincident corners (PR #23). */
+FCD_GPU_FN bool fcd_thin_tri_dist_sq(FcdF3 a, FcdF3 b, FcdF3 c, FcdF3 p, float nn, FCD_THREAD float& distSq) {
+    const FcdF3 ab = b - a;
+    const FcdF3 ac = c - a;
+    const bool thin = nn <= FCD_THIN_FACE_SIN2 * fcd_dot(ab, ab) * fcd_dot(ac, ac);   /* false for NaN */
+    if (!thin) return false;
+    const float dAB = fcd_segment_dist_sq(a, b, p);
+    const float dBC = fcd_segment_dist_sq(b, c, p);
+    const float dCA = fcd_segment_dist_sq(c, a, p);
+    distSq = fcd_select_f32(dAB < dBC, dAB, dBC);
+    distSq = fcd_select_f32(dCA < distSq, dCA, distSq);
     return true;
 }
 
@@ -251,18 +263,19 @@ FCD_GPU_FN float fcd_tri_dist_sq_branchless(FcdF3 a, FcdF3 b, FcdF3 c, FcdF3 p) 
     const bool rAC = (vb <= 0.0f) & (d2 >= 0.0f) & (d6 <= 0.0f);
     const bool rBC = (va <= 0.0f) & (e43 >= 0.0f) & (e56 >= 0.0f);
 
-    const float dAB = d1 - d3, dAC = d2 - d6, dBC = e43 + e56, dIn = va + vb + vc;
+    const float dAB = d1 - d3, dAC = d2 - d6, dBC = e43 + e56;
     const float tAB = d1 / fcd_select_f32(dAB != 0.0f, dAB, 1.0f);
     const float tAC = d2 / fcd_select_f32(dAC != 0.0f, dAC, 1.0f);
     const float tBC = e43 / fcd_select_f32(dBC != 0.0f, dBC, 1.0f);
-    const float inv = 1.0f / fcd_select_f32(dIn != 0.0f, dIn, 1.0f);
+    const FcdF3 n = fcd_cross(ab, ac);
+    const float nn = fcd_dot(n, n);
+    const float dPlane = fcd_dot(ap, n);
 
-    const FcdF3 toFace = fcd_fma3(ac, -(vc * inv), fcd_fma3(ab, -(vb * inv), ap));
     const FcdF3 toBC = fcd_fma3(c - b, -tBC, bp);
     const FcdF3 toAC = fcd_fma3(ac, -tAC, ap);
     const FcdF3 toAB = fcd_fma3(ab, -tAB, ap);
 
-    float distSq = fcd_dot(toFace, toFace);
+    float distSq = dPlane * (dPlane / fcd_select_f32(nn != 0.0f, nn, 1.0f));
     distSq = fcd_select_f32(rBC, fcd_dot(toBC, toBC), distSq);
     distSq = fcd_select_f32(rAC, fcd_dot(toAC, toAC), distSq);
     distSq = fcd_select_f32(rC,  fcd_dot(cp, cp),     distSq);
@@ -270,17 +283,19 @@ FCD_GPU_FN float fcd_tri_dist_sq_branchless(FcdF3 a, FcdF3 b, FcdF3 c, FcdF3 p) 
     distSq = fcd_select_f32(rB,  fcd_dot(bp, bp),     distSq);
     distSq = fcd_select_f32(rA,  fcd_dot(ap, ap),     distSq);
 
-    float collapsedD2;
-    if (fcd_collapsed_tri_dist_sq(a, b, c, p, collapsedD2)) distSq = collapsedD2;
+    float thinD2;
+    if (fcd_thin_tri_dist_sq(a, b, c, p, nn, thinD2)) distSq = thinD2;
     return distSq;
 }
 
 FCD_GPU_FN float fcd_tri_dist_sq(FcdF3 a, FcdF3 b, FcdF3 c, FcdF3 p) {
-    float collapsedD2;
-    if (fcd_collapsed_tri_dist_sq(a, b, c, p, collapsedD2)) return collapsedD2;
-
     const FcdF3 ab = b - a;
     const FcdF3 ac = c - a;
+    const FcdF3 n = fcd_cross(ab, ac);
+    const float nn = fcd_dot(n, n);
+    float thinD2;
+    if (fcd_thin_tri_dist_sq(a, b, c, p, nn, thinD2)) return thinD2;
+
     const FcdF3 ap = p - a;
     const float d1 = fcd_dot(ab, ap), d2 = fcd_dot(ac, ap);
     if (d1 <= 0.0f && d2 <= 0.0f) return fcd_dot(ap, ap);
@@ -312,23 +327,19 @@ FCD_GPU_FN float fcd_tri_dist_sq(FcdF3 a, FcdF3 b, FcdF3 c, FcdF3 p) {
         return fcd_dot(diff, diff);
     }
 
-    const float denom = 1.0f / (va + vb + vc);
-    const float v = vb * denom;
-    const float w = vc * denom;
-    const FcdF3 diff = fcd_fma3(ac, -w, fcd_fma3(ab, -v, ap));
-    return fcd_dot(diff, diff);
+    const float dPlane = fcd_dot(ap, n);
+    return dPlane * (dPlane / nn);
 }
 
 FCD_GPU_FN float fcd_tri_dist_sq_bounded(FcdF3 a, FcdF3 b, FcdF3 c, FcdF3 p, float r2) {
-    float collapsedD2;
-    if (fcd_collapsed_tri_dist_sq(a, b, c, p, collapsedD2)) return collapsedD2;
-
     const FcdF3 ap = p - a;
     const FcdF3 ab = b - a;
     const FcdF3 ac = c - a;
     const FcdF3 n = fcd_cross(ab, ac);
-    const float dPlane = fcd_dot(ap, n);
     const float nn = fcd_dot(n, n);
+    float thinD2;
+    if (fcd_thin_tri_dist_sq(a, b, c, p, nn, thinD2)) return thinD2;
+    const float dPlane = fcd_dot(ap, n);
     if (dPlane * dPlane > r2 * nn)
         return r2 < 1.0e20f ? 1.0e20f : 0x1.fffffep127f;
 
@@ -362,7 +373,7 @@ FCD_GPU_FN float fcd_tri_dist_sq_bounded(FcdF3 a, FcdF3 b, FcdF3 c, FcdF3 p, flo
         return fcd_dot(diff, diff);
     }
 
-    return (nn > 0.0f) ? (dPlane * dPlane / nn) : fcd_tri_dist_sq(a, b, c, p);
+    return dPlane * (dPlane / nn);   /* dPlane squared underflows for faces below about 1 um */
 }
 
 // Match ST-kNN: only zero or subnormal squared lengths lack a safe
@@ -437,7 +448,7 @@ FCD_GPU_FN FcdF3 fcd_select_f3(bool cond, FcdF3 a, FcdF3 b) { return cond ? a : 
 #endif
 
 /* Branchless bounded Ericson Voronoi triangle distance squared (used by meshlet-knn).
- * Plane-culls faces farther than `r2`, handles collapsed triangles via `fcd_collapsed_tri_dist_sq`,
+ * Plane-culls faces farther than `r2`, handles collapsed and thin faces via `fcd_thin_tri_dist_sq`,
  * and selects across Voronoi regions without divergent control flow. */
 FCD_GPU_FN float fcd_tri_dist_sq_bounded_branchless(FcdF3 a, FcdF3 b, FcdF3 c, FcdF3 p, float r2) {
     const FcdF3 ap = p - a;
@@ -445,12 +456,8 @@ FCD_GPU_FN float fcd_tri_dist_sq_bounded_branchless(FcdF3 a, FcdF3 b, FcdF3 c, F
     const FcdF3 ac = c - a;
     const FcdF3 n = fcd_cross(ab, ac);
     const float nn = fcd_dot(n, n);
-    // If b == c, a fused cross product can leave a rounding residual
-    // even though ab == ac. If a matches either corner, one operand is zero.
-    if (fcd_eq3(b, c) || nn <= 0.0f) {
-        float collapsedD2;
-        if (fcd_collapsed_tri_dist_sq(a, b, c, p, collapsedD2)) return collapsedD2;
-    }
+    float thinD2;
+    if (fcd_thin_tri_dist_sq(a, b, c, p, nn, thinD2)) return thinD2;
     const float dPlane = fcd_dot(ap, n);
     if (dPlane * dPlane > r2 * nn)
         return r2 < 1.0e20f ? 1.0e20f : 0x1.fffffep127f;
@@ -485,7 +492,7 @@ FCD_GPU_FN float fcd_tri_dist_sq_bounded_branchless(FcdF3 a, FcdF3 b, FcdF3 c, F
     const float t = (den != 0.0f) ? (num / den) : 0.0f;
     const FcdF3 diff = fcd_fma3(dir, -t, orig);
     const float bndD2 = fcd_dot(diff, diff);
-    const float intD2 = (nn > 0.0f) ? ((dPlane * dPlane) / nn) : bndD2;
+    const float intD2 = dPlane * (dPlane / nn);
     const bool onBnd = (rA | rB | rC | rAB | rAC | rBC) != 0;
     return fcd_select_f32(onBnd, bndD2, intD2);
 }
