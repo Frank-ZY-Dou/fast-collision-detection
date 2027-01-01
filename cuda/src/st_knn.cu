@@ -129,6 +129,7 @@ FCD_ST_ENTRY() st_cfl_check_kernel(
     const uint32_t* __restrict__ vertPerm,
     float* __restrict__ stPos
 ) {
+    waitForStream();
     const uint32_t v = blockIdx.x * blockDim.x + threadIdx.x;
     const uint32_t lane = threadIdx.x & 31u;
     const uint32_t slot = u.detectCount & 1u;
@@ -206,6 +207,7 @@ FCD_ST_ENTRY() st_pack_insert_hash_kernel(
     const uint32_t* __restrict__ vertPerm,
     float* __restrict__ stPos
 ) {
+    waitForStream();
     const uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
     if constexpr (kGather) {
         if (gid < u.vertexCount) writeV3(stPos, gid, readV3(pos, __ldg(vertPerm + gid)));
@@ -948,6 +950,7 @@ FCD_ST_ENTRY(__launch_bounds__(128)) st_prop_vt_kernel(
     const uint32_t* __restrict__ vertPerm,
     const uint32_t* __restrict__ facePerm
 ) {
+    waitForStream();
     const uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
     const uint32_t lane = threadIdx.x & 31u;
     const uint32_t sub = lane & 3u;
@@ -1550,6 +1553,7 @@ FCD_ST_ENTRY(__launch_bounds__(128, (!kFastMode && FCD_ST_KNN_SLOTS == 4) ? 7 : 
     uint32_t* __restrict__ longState,
     const uint32_t* __restrict__ edgePerm
 ) {
+    waitForStream();
     const uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
     // Idempotent prevBuf commit (also done in st_prop_vt_kernel) + post-consumption reset of
     // current cflSlot long-edge state (stream-ordered after st_prop_ee_long_kernel).
@@ -2202,6 +2206,7 @@ FCD_ST_ENTRY(__launch_bounds__(128)) st_prop_ee_long_kernel(
     const uint32_t* __restrict__ longEdgeQueue,
     const uint32_t* __restrict__ edgePerm
 ) {
+    waitForStream();
     const uint32_t cflSlot = u.detectCount & 1u;
     const uint32_t totalLong = min(longState[cflSlot * 2u + 0u], u.edgeCount);
     if (totalLong == 0u) return;
@@ -2562,8 +2567,7 @@ static void dispatchStProp(
     const uint32_t vtBlocks = (params.vertexCount * 4u + 127u) / 128u;
     if (vtBlocks > 0u) {
         auto launch = [&](auto hash, auto recover) {
-            st_prop_vt_kernel<kAdj, decltype(hash)::value, kFastMode, kRemap, decltype(recover)::value>
-                <<<vtBlocks, 128, 0, stream>>>(
+            launchKernel(stream, vtBlocks, 128, st_prop_vt_kernel<kAdj, decltype(hash)::value, kFastMode, kRemap, decltype(recover)::value>,
                 params, d_pos, d_stFaceGeo, d_vertGraph8, d_vertAdj8, d_faceAdj4,
                 d_faceHashCount, d_faceHashSlots,
                 d_vtCandIn, d_vtCandOut,
@@ -2582,7 +2586,7 @@ static void dispatchStProp(
         // canonical reverse-hint priority when colliding on the same destination slot.
         const uint32_t longRaw = (params.edgeCount + 3u) / 4u;
         const uint32_t longBlocks = (longRaw < 256u) ? longRaw : 256u;
-        st_prop_ee_long_kernel<kAdj, kRemap><<<longBlocks, 128, 0, stream>>>(
+        launchKernel(stream, longBlocks, 128, st_prop_ee_long_kernel<kAdj, kRemap>,
             params, d_stEdgeGeo, d_edgeAdj8,
             d_vtCandOut, d_faceEdges,
             d_eeCandIn, d_eeCandOut,
@@ -2594,8 +2598,7 @@ static void dispatchStProp(
         );
 
         auto launch = [&](auto hash, auto recover) {
-            st_prop_ee_kernel<kAdj, decltype(hash)::value, kFastMode, kRemap, decltype(recover)::value>
-                <<<eeBlocks, 128, 0, stream>>>(
+            launchKernel(stream, eeBlocks, 128, st_prop_ee_kernel<kAdj, decltype(hash)::value, kFastMode, kRemap, decltype(recover)::value>,
                 params, d_stEdgeGeo, d_edgeAdj8,
                 d_vtCandOut, d_faceEdges,
                 d_eeCandIn, d_eeCandOut,
@@ -2623,10 +2626,10 @@ cudaError_t launchStCflCheck(
     if (params.vertexCount == 0u) return cudaSuccess;
     const uint32_t cflBlocks = (params.vertexCount + 255u) / 256u;
     if (remap.vertPerm != nullptr) {
-        st_cfl_check_kernel<true><<<cflBlocks, 256, 0, stream>>>(
+        launchKernel(stream, cflBlocks, 256, st_cfl_check_kernel<true>,
             params, d_pos, d_stPrevPos4, d_stDoHashFlag, d_pairCounts, d_stLongState, remap.vertPerm, remap.pos);
     } else {
-        st_cfl_check_kernel<false><<<cflBlocks, 256, 0, stream>>>(
+        launchKernel(stream, cflBlocks, 256, st_cfl_check_kernel<false>,
             params, d_pos, d_stPrevPos4, d_stDoHashFlag, d_pairCounts, d_stLongState, nullptr, nullptr);
     }
     return cudaGetLastError();
@@ -2689,22 +2692,22 @@ cudaError_t launchStKnn(
     if (cflRuns) {
         const uint32_t cflBlocks = (params.vertexCount + 255u) / 256u;
         if (remapOn) {
-            st_cfl_check_kernel<true><<<cflBlocks, 256, 0, stream>>>(
+            launchKernel(stream, cflBlocks, 256, st_cfl_check_kernel<true>,
                 params, d_pos, d_stPrevPos4, d_stDoHashFlag, d_pairCounts, d_stLongState, remap.vertPerm, remap.pos);
         } else {
-            st_cfl_check_kernel<false><<<cflBlocks, 256, 0, stream>>>(
+            launchKernel(stream, cflBlocks, 256, st_cfl_check_kernel<false>,
                 params, d_pos, d_stPrevPos4, d_stDoHashFlag, d_pairCounts, d_stLongState, nullptr, nullptr);
         }
     }
 
     if (gather) {
-        st_pack_insert_hash_kernel<true><<<packBlocks, 256, 0, stream>>>(
+        launchKernel(stream, packBlocks, 256, st_pack_insert_hash_kernel<true>,
             params, forgetBuild,
             d_pos, d_faces, d_faceHashCount, d_faceHashSlots,
             d_edges, d_stFaceGeo, d_stEdgeGeo, d_stDoHashFlag, d_pairCounts, d_stLongState, d_stLongEdgeQueue,
             remap.vertPerm, remap.pos);
     } else {
-        st_pack_insert_hash_kernel<false><<<packBlocks, 256, 0, stream>>>(
+        launchKernel(stream, packBlocks, 256, st_pack_insert_hash_kernel<false>,
             params, forgetBuild,
             stPos, d_faces, d_faceHashCount, d_faceHashSlots,
             d_edges, d_stFaceGeo, d_stEdgeGeo, d_stDoHashFlag, d_pairCounts, d_stLongState, d_stLongEdgeQueue,
