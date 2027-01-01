@@ -440,6 +440,47 @@ static void testGpuMathPrimitives() {
         EXPECT_TRUE(std::fabs(d - 1.8e-7f) < 1.0e-11f);
     }
 
+    // Corners (nearly) on a line: the cross product is rounding noise and must not serve as the normal.
+    auto segment = [](const double* q, const FcdF3& s, const FcdF3& e) {
+        const double d[3] = {double(e.x) - s.x, double(e.y) - s.y, double(e.z) - s.z}, w[3] = {q[0] - s.x, q[1] - s.y, q[2] - s.z};
+        const double len = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        const double t = std::fmin(1.0, std::fmax(0.0, (w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / len));
+        return std::sqrt(std::pow(w[0] - t * d[0], 2) + std::pow(w[1] - t * d[1], 2) + std::pow(w[2] - t * d[2], 2));
+    };
+    uint32_t seed = 1u;
+    auto random = [&seed]() { seed = seed * 1664525u + 1013904223u; return static_cast<float>(seed >> 8) / 8388608.0f - 1.0f; };
+    for (int i = 0; i < 3000; ++i) {
+        const float thin = i % 3 ? std::pow(10.0f, -5.0f - static_cast<float>(i % 7)) : 0.0f, along = 0.1f + 0.8f * std::fabs(random());
+        const FcdF3 s = fcd_f3(random(), random(), random()), dir = fcd_f3(random(), random(), random());
+        const FcdF3 e = s + dir, m = s + dir * along + fcd_f3(random(), random(), random()) * thin;
+        const FcdF3 q = s + dir * random() + fcd_f3(random(), random(), random()) * 0.1f;
+        const double qd[3] = {q.x, q.y, q.z};
+        const double want = std::fmin(segment(qd, s, e), std::fmin(segment(qd, s, m), segment(qd, m, e)));
+        const float length = std::sqrt(fcd_dot(dir, dir)), r2 = static_cast<float>(want * want) * 1.1f + 1.0e-6f;
+        const FcdF3 corner[5] = {s, m, e, s, m};
+        for (int k = 0; k < 3; ++k) {
+            const FcdF3 *f = corner + k;
+            EXPECT_NEAR(std::sqrt(fcd_tri_dist_sq(f[0], f[1], f[2], q)), want, 2.0e-5f * length + 1.0e-6f);
+            EXPECT_NEAR(std::sqrt(fcd_tri_dist_sq_branchless(f[0], f[1], f[2], q)), want, 2.0e-5f * length + 1.0e-6f);
+            EXPECT_NEAR(std::sqrt(fcd_tri_dist_sq_bounded(f[0], f[1], f[2], q, r2)), want, 2.0e-5f * length + 1.0e-6f);
+            EXPECT_NEAR(std::sqrt(fcd_tri_dist_sq_bounded_branchless(f[0], f[1], f[2], q, r2)), want, 2.0e-5f * length + 1.0e-6f);
+        }
+    }
+
+    // A face of about 10 nm: scaling by a power of two changes no rounding, unless a product underflows on the way.
+    for (int i = 0; i < 1000; ++i) {
+        const float tiny = 0x1p-27f, r2 = 16.0f;
+        const FcdF3 a = fcd_f3(random(), random(), random()), b = fcd_f3(random(), random(), random());
+        const FcdF3 c = fcd_f3(random(), random(), random()), q = fcd_f3(random(), random(), random());
+        const FcdF3 ta = a * tiny, tb = b * tiny, tc = c * tiny, tq = q * tiny;
+        const float back = 1.0f / (tiny * tiny);
+        EXPECT_NEAR(fcd_tri_dist_sq(ta, tb, tc, tq) * back, fcd_tri_dist_sq(a, b, c, q), 1.0e-5f);
+        EXPECT_NEAR(fcd_tri_dist_sq_branchless(ta, tb, tc, tq) * back, fcd_tri_dist_sq_branchless(a, b, c, q), 1.0e-5f);
+        EXPECT_NEAR(fcd_tri_dist_sq_bounded(ta, tb, tc, tq, r2 / back) * back, fcd_tri_dist_sq_bounded(a, b, c, q, r2), 1.0e-5f);
+        EXPECT_NEAR(fcd_tri_dist_sq_bounded_branchless(ta, tb, tc, tq, r2 / back) * back,
+                    fcd_tri_dist_sq_bounded_branchless(a, b, c, q, r2), 1.0e-5f);
+    }
+
     // Nearly parallel 5mm cloth edges separated by 1mm at ~0.5 deg (PR #10/#15) + large world offset (PR #40)
     const FcdF3 shift = fcd_f3(1024.0f, -512.0f, 256.0f);
     const FcdF3 p1 = fcd_f3(0.0f, 0.0f, 0.0f) + shift;
